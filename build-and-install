@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+echo "==> Installing dependencies..."
+npm ci
+
+echo "==> Building..."
+npm run build
+
+echo "==> Installing globally..."
+npm uninstall -g pi-monorepo 2>/dev/null || true
+npm install -g --ignore-scripts ./packages/coding-agent
+
+echo "==> Verifying installation..."
+if command -v pi &>/dev/null; then
+    echo "pi installed at: $(which pi)"
+    pi --version
+else
+    echo "ERROR: pi not found on PATH after install"
+    exit 1
+fi
+
+# Ensure config directory exists
+PI_CONFIG_DIR="$HOME/.pi/agent"
+mkdir -p "$PI_CONFIG_DIR"
+
+# Create token helper script (same mechanism as tompero claude)
+cat > "$PI_CONFIG_DIR/get-token.sh" << 'TOKEN_EOF'
+#!/bin/bash
+tompero auth get requester-token --details | grep -E '^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$'
+TOKEN_EOF
+chmod +x "$PI_CONFIG_DIR/get-token.sh"
+
+# Write models.json to configure the iFood generative AI platform (same as tompero claude)
+cat > "$PI_CONFIG_DIR/models.json" << MODELS_EOF
+{
+  "providers": {
+    "ifood-genplat": {
+      "baseUrl": "https://generative-ai-platform-development.ifoodcorp.com.br/api/v2",
+      "apiKey": "!$PI_CONFIG_DIR/get-token.sh",
+      "api": "anthropic-messages",
+      "authHeader": false,
+      "headers": {
+        "x-genplat-user-agent": "pi",
+        "x-requester-token": "!$PI_CONFIG_DIR/get-token.sh"
+      },
+      "models": [
+        {
+          "id": "claude-opus-4-6-bedrock",
+          "name": "Claude Opus 4.6 (Bedrock via iFood GenPlat)",
+          "reasoning": true
+        }
+      ]
+    }
+  }
+}
+MODELS_EOF
+
+# Write settings.json to set default provider and model
+cat > "$PI_CONFIG_DIR/settings.json" << 'SETTINGS_EOF'
+{
+  "defaultProvider": "ifood-genplat",
+  "defaultModel": "claude-opus-4-6-bedrock",
+  "defaultThinkingLevel": "medium"
+}
+SETTINGS_EOF
+
+echo "==> Configuration written to $PI_CONFIG_DIR/"
+echo "    get-token.sh - fetches JWT via tompero"
+echo "    models.json  - iFood GenPlat provider"
+echo "    settings.json - defaults to claude-opus-4-6-bedrock"
+echo ""
+echo "Done! Run 'pi' to start an interactive session."
